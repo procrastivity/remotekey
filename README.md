@@ -13,7 +13,9 @@ go get github.com/procrastivity/remotekey
 ```
 
 The root package and `remotekey/weburl` use only the Go standard library. They
-never run `git`, inspect the filesystem, or use the network.
+never run `git`, inspect the filesystem, or use the network. The companion
+`remotekey/gitrepo` package is the one place that shells out to `git` for
+callers that need to inspect local clones.
 
 ## Identity layers
 
@@ -24,18 +26,13 @@ The consumers of this module distinguish three identity layers:
   not part of this module.
 - **Clone**: a local git repository, identified by clone-local facts such as
   its common git directory. A clone exists immediately after `git init` and
-  need not have any remote. Discovering those facts requires subprocess git
-  helpers.
+  need not have any remote. The `remotekey/gitrepo` package covers this layer.
 - **Repo**: the project identified by a remote key. That identity can appear
   later, can be absent for a local-only clone, and can conflict with a previously
-  stored identity. This module covers only the repo layer.
+  stored identity. The root package covers this layer.
 
-Subprocess git helpers (`remotekey/gitrepo`) are explicitly future work and are
-not in this release. In particular, this release does not locate clones, read
-`git config`, resolve `insteadOf`, or inspect submodules. When a submodule is
-observed, its identity is the submodule's own remote; a future gitrepo helper
-may expose the superproject for callers that need it. A filesystem-safe
-`Key.PathForm` representation is also deliberately out of scope for v0.
+A filesystem-safe `Key.PathForm` representation is deliberately out of scope
+for v0.
 
 ## Keys
 
@@ -191,6 +188,91 @@ These parsers are syntactic. They prevent page suffixes from becoming part of a
 key, but they cannot prove that a host runs a particular forge or that a
 namespace/project path exists. Legacy GitLab page paths without `/-/` are
 refused rather than guessed as nested groups.
+
+## Clone discovery: gitrepo
+
+The `remotekey/gitrepo` package is the subprocess-backed companion for callers
+that need to inspect local clones. It covers the clone identity layer while the
+root package stays pure string processing: `gitrepo` is the only package in the
+module that runs `git`, and callers that only parse strings never import it.
+All operations are read-only local queries; they never use the network, write
+to the repository, or prompt for credentials.
+
+```go
+clone, err := gitrepo.Locate(ctx, dir)
+url, err := gitrepo.RemoteURL(ctx, clone.Toplevel, "origin", gitrepo.Resolved)
+key, err := remotekey.Normalize(url)
+```
+
+`Locate` works in any repository subdirectory and in a fresh `git init` with no
+commits and no remotes. It reports the working-tree root, the worktree-specific
+git directory, and the common git directory. The common directory is the
+natural clone identity: it is identical no matter which worktree or
+subdirectory of the clone is inspected. For a linked worktree created with
+`git worktree add`, `Clone.GitDir` names the worktree-specific
+`<common>/worktrees/<name>` directory, `Clone.CommonDir` still names the main
+clone's git directory, and `Clone.Worktree` is the worktree name git itself
+uses; for the main worktree or an ordinary clone, `GitDir == CommonDir` and
+`Worktree` is empty.
+
+`RemoteURL` has two explicit modes, because one question has two different
+correct answers depending on the caller:
+
+- `gitrepo.Resolved` runs `git remote get-url` and applies `insteadOf`
+  rewriting, so shorthand aliases such as `gl:group/proj` resolve. When
+  several URLs are written for one remote, it reports the first one — the
+  fetch URL `git remote -v` prints first — without reproducing the additional
+  `git remote -v` lines. Written URLs are visible in every configuration
+  scope git reads, exactly as they are to `git remote get-url`: a URL written
+  in the user's global configuration counts in default mode and is hidden in
+  hermetic mode. Mirroring `get-url` itself, a remote that carries no
+  configuration in repository scope is an `ErrorKindNoRemote` failure even if
+  its URL is written globally. This is the mode for CLI tools running in the
+  user's shell, where behaving like hand-run git is the least surprise.
+- `gitrepo.AsWritten` reads `remote.<name>.url` from local configuration and
+  ignores `insteadOf` entirely, so every process agrees on the answer
+  regardless of `HOME` or user configuration. This is the mode for daemons.
+  More than one written URL is an ambiguity error, never a silent pick.
+
+`Remotes` returns the name-to-URL map with `Resolved` semantics. A missing
+remote is a distinguishable `ErrorKindNoRemote` failure in both modes. So is a
+remote that exists without any written URL — one carrying only a pushurl or
+surviving as a config remnant — because `git remote get-url` prints the bare
+remote name for such a remote, which is not a URL. `Remotes` fails with
+`ErrorKindNoRemote` naming the remote rather than silently dropping it from
+the map.
+
+A submodule is a clone of its own: its identity is the submodule's own remote,
+never the outer repository's. `Superproject` is the explicit escape hatch,
+reporting the superproject's working tree through
+`git rev-parse --show-superproject-working-tree`; it returns an empty string
+with a nil error when the directory is not inside a submodule.
+
+### Environment and hermetic mode
+
+Every invocation takes a context and applies a per-call timeout
+(`DefaultTimeout`, adjustable or disableable with `WithTimeout`). Even in the
+default mode the child environment strips all inherited `GIT_*` variables:
+process-wide overrides such as `GIT_DIR` or `GIT_WORK_TREE` are incompatible
+with an API that takes an explicit directory argument. User and system git
+configuration is still honored, so `Resolved` URLs apply the user's global
+`insteadOf` rules exactly like git run by hand.
+
+`WithHermeticEnv` additionally sets `GIT_CONFIG_NOSYSTEM=1`,
+`GIT_CONFIG_GLOBAL=/dev/null`, and `GIT_OPTIONAL_LOCKS=0`, isolating the
+invocation from everything except repository-local configuration. Daemons that
+must produce identical answers regardless of `HOME` should use it; interactive
+CLIs should not, because it drops the user's global `insteadOf` aliases.
+
+### Errors
+
+Failures return `*gitrepo.Error` with an operation, a kind, and structured
+details such as the git exit status and the subcommand vocabulary. Git standard
+error is never copied into errors — it can echo credential-bearing remote URLs
+— so missing-repository detection uses exit status plus a narrow stderr probe,
+and missing-remote detection uses the remote listing rather than error text.
+Timeouts and caller cancellation are distinguishable kinds, and both unwrap to
+the matching `context` error.
 
 ## Errors
 
