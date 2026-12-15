@@ -20,6 +20,6 @@
 //
 // The submodule remote is the identity of the submodule itself; no parent
 // repository is implied. Helpers that invoke git to locate clones or read
-// remotes are deliberately future gitrepo work and are not part of this
-// package.
+// remotes live in the separate remotekey/gitrepo package; this package
+// remains pure string processing and never shells out.
 package remotekey
