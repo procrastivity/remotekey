@@ -1,0 +1,12 @@
+#!/bin/sh
+# Report Go files needing gofmt. pre-commit passes changed files; direct use
+# with no arguments checks every Go file in the repository.
+if [ "$#" -eq 0 ]; then
+    out=$(find . -type f -name '*.go' -not -path './.git/*' -not -path './.wip/*' -exec gofmt -l {} +)
+else
+    out=$(gofmt -l "$@")
+fi
+if [ -n "$out" ]; then
+    printf '%s\n' "gofmt needed:" "$out" >&2
+    exit 1
+fi

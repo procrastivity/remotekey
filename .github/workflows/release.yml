@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: write
+
+jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: DeterminateSystems/nix-installer-action@e50d5f73bfe71c2dd0aa4218de8f4afa59f8f81d # v16
+
+      # A tag can point at a commit that never ran branch CI. Gate publication
+      # on the same source checks. There are no binary artifacts for a Go
+      # library; the tag and module proxy are the release mechanism.
+      - name: check
+        run: nix develop --command make check
+        env:
+          GOFLAGS: -count=1
+
+      - name: release notes
+        run: |
+          nix develop --command make changelog
+          nix develop --command make release-notes TAG=${{ github.ref_name }}
+
+      - name: publish notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            --title "${{ github.ref_name }}" \
+            --notes-file dist/RELEASE_NOTES.md \
+            dist/CHANGELOG.md
