@@ -1,0 +1,39 @@
+# Fast per-commit hygiene hooks. Install with `make hooks`.
+# Tests are deliberately not a per-commit hook; run `make check` before pushing.
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-merge-conflict
+
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: gofmt -l
+        entry: contrib/check-gofmt
+        language: system
+        files: '\.go$'
+
+      - id: go-vet
+        name: go vet ./...
+        entry: go
+        args: [vet, ./...]
+        language: system
+        pass_filenames: false
+        files: '\.go$'
+
+      - id: shellcheck
+        name: shellcheck contrib scripts
+        entry: shellcheck
+        language: system
+        files: '^contrib/check-'
+
+      - id: conventional-commit-msg
+        name: conventional commit message
+        entry: contrib/check-commit-msg
+        language: system
+        stages: [commit-msg]

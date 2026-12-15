@@ -1,0 +1,19 @@
+#!/bin/sh
+# Validate the first line as a conventional commit subject.
+file=$1
+if [ -z "$file" ] || [ ! -r "$file" ]; then
+    echo "commit message file is required" >&2
+    exit 1
+fi
+subject=$(sed -n '1p' "$file")
+case $subject in
+    feat:*|fix:*|docs:*|test:*|tests:*|refactor:*|perf:*|build:*|ci:*|chore:*|revert:*)
+        exit 0
+        ;;
+esac
+cat >&2 <<'EOF'
+commit subject must use a conventional prefix, for example:
+  feat: add remote key normalization
+  fix: refuse empty path segments
+EOF
+exit 1

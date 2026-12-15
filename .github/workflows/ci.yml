@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: DeterminateSystems/nix-installer-action@e50d5f73bfe71c2dd0aa4218de8f4afa59f8f81d # v16
+
+      # The checkout is clean, so the api target runs gorelease rather than
+      # taking its dirty-worktree skip path. Before the first tag it validates
+      # with -base=none; after that it compares with the newest local v* tag.
+      - name: check
+        run: nix develop --command make check
+        env:
+          GOFLAGS: -count=1
+
+      # The library supports Go 1.23 through go.mod even though the
+      # development shell follows the current stable Go toolchain.
+      - name: test Go 1.23
+        run: nix develop --command make test-go123
+        env:
+          GOFLAGS: -count=1
